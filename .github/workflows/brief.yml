@@ -1,0 +1,35 @@
+name: morning-brief
+# 매일 아침 07:10(KST)과 장중 30분마다 brief.json을 새로 만들어 GitHub Pages에 올려요.
+# 시간은 UTC 기준: KST = UTC + 9
+on:
+  schedule:
+    - cron: '10 22 * * 0-4'     # KST 월~금 07:10 (미국 장 마감 뒤)
+    - cron: '40 23 * * 0-4'     # KST 월~금 08:40 (개장 전 한 번 더)
+    - cron: '*/30 0-6 * * 1-5'  # KST 월~금 09:00~15:30, 30분마다
+    - cron: '50 6 * * 1-5'      # KST 월~금 15:50 (장 마감 뒤)
+  workflow_dispatch: {}
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q yfinance pandas numpy
+      - run: python brief.py site/brief.json
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site }
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: { name: github-pages }
+    steps:
+      - uses: actions/deploy-pages@v4
