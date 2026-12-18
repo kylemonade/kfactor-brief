@@ -1,3 +1,4 @@
+# ★ 최종본 · 규칙 MB-1.3 (2026-12-19)
 # K-Factor 300 모닝 브리프 데이터 만들기
 # 사용: python brief.py [출력 경로]   (기본: site/brief.json)
 # Colab에서도 같은 파일을 그대로 실행할 수 있어요: !pip -q install yfinance  →  !python brief.py brief.json
@@ -51,8 +52,9 @@ TICK = {k: t for k, t, *_ in MK}
 # 사전등록 규칙(결과를 보기 전에 정함, 2026-12-19) ------------------------------
 RULE_LOG = [['MB-1.0', '2026-12-19', '처음 등록'],
             ['MB-1.1', '2026-12-19', '현업 검토 반영: 신호 이름을 특이 신호 없음·주의·위험 회피로, 종목 연결은 시험 구간 검증을 통과한 것만, 미국 장중 생성 시 직전 종가 사용 (실제 데이터를 보기 전에 바꿈)'],
-            ['MB-1.2', '2026-12-19', '자료 문제 수정: 무료 시세에 없는 미 2년물을 3개월물로, 코스피200을 KODEX 200 ETF로 대체. 갭의 "이미 들어간 몫"을 미국 장과 같은 날 한국 장 기준으로 맞추고, 그날 한국 자료가 없으면 범위를 숨김. 첫 실제 실행(옛 정의, 시험 R² 0.322)을 본 뒤 정렬 오류를 발견해 고친 것이라 이 버전은 사전등록이 아님. 시험 기준(R² 0.30)은 그대로']]
-RULE_VER = 'MB-1.2'
+            ['MB-1.2', '2026-12-19', '자료 문제 수정: 무료 시세에 없는 미 2년물을 3개월물로, 코스피200을 KODEX 200 ETF로 대체. 갭의 "이미 들어간 몫"을 미국 장과 같은 날 한국 장 기준으로 맞추고, 그날 한국 자료가 없으면 범위를 숨김. 첫 실제 실행(옛 정의, 시험 R² 0.322)을 본 뒤 정렬 오류를 발견해 고친 것이라 이 버전은 사전등록이 아님. 시험 기준(R² 0.30)은 그대로'],
+            ['MB-1.3', '2026-12-19', '2차 검토 반영(표시 방식만): 미국 시간대 자산을 마지막으로 끝난 미국 장 날짜에 맞추고, 한국 지수·ETF·종목도 같은 날짜로 맞춤. 한국 자료가 늦으면 표시. 판정 기준은 바꾸지 않음']]
+RULE_VER = 'MB-1.3'
 RULE = {
   'signal': '네 지표(VIX, 미 10년물, 달러인덱스, WTI)의 하루 변화가 최근 250거래일 변화의 표준편차 1배보다 크게 나빠졌으면(모두 오름이 나쁨) 1개로 센다. 0~1개 특이 신호 없음, 2개 주의, 3~4개 위험 회피. 좋아진 지표는 세지 않는다.',
   'gap': '코스피 시가 갭 = 오늘 시가 / 직전 종가 − 1. 설명 변수 = 환율로 원화 환산한 EWY의 직전 미국 장 하루 변화에서, 같은 날짜 한국 장의 코스피 변화(이미 종가에 들어간 몫)를 뺀 몫. 그날 한국 자료가 아직 없으면 범위를 숨긴다. 최근 500거래일 중 앞 70%로 맞추고 뒤 30%로 시험. 시험 구간 R²가 0.30 이상일 때만 범위를 보여준다. 범위 = 추정값 ± 시험 구간 잔차 표준편차.',
@@ -87,10 +89,20 @@ O = {k: col(raw, TICK[k], 'Open') for k in ('kospi', 'kosdaq', 'k200')}
 if len(C['us10']) and C['us10'].median() > 20: C['us10'] = C['us10'] / 10    # 옛 표기(×10) 보정
 ET = NOW.astimezone(dt.timezone(dt.timedelta(hours=-5)))                       # 미국 동부(겨울 기준, 1시간 오차는 무시)
 US_OPEN = ET.weekday() < 5 and (9 * 60 + 30) <= ET.hour * 60 + ET.minute < 16 * 60 + 15
-if US_OPEN:
-    for k, t, name, grp, kind in MK:
-        if grp in ('us', 'usstk', 'krus') and len(C[k]) and C[k].index[-1].date() == ET.date():
-            C[k] = C[k].iloc[:-1]
+# 마지막으로 끝난 미국 장 날짜: 미국 시간대 자산(지수·금리·달러·원자재·선물·EWY·유럽)은 이 날짜까지만 써서 날짜를 맞춘다
+_d = ET.date() if ET.hour * 60 + ET.minute >= 16 * 60 + 15 else ET.date() - dt.timedelta(days=1)
+while _d.weekday() >= 5: _d -= dt.timedelta(days=1)
+US_LAST = pd.Timestamp(_d)
+for k, t, name, grp, kind in MK:
+    if grp in ('us', 'usstk', 'krus', 'rate', 'fx', 'cmd', 'fut') or k == 'sx5e':
+        C[k] = C[k][C[k].index <= US_LAST]
+# 한국: 코스피 마지막 날짜에 지수·ETF·종목을 맞춘다
+KDATE = C['kospi'].index[-1] if len(C['kospi']) else None
+if KDATE is not None:
+    for k in ('kosdaq', 'k200'): C[k] = C[k][C[k].index <= KDATE]
+_e = NOW.date() if NOW.hour * 60 + NOW.minute >= 15 * 60 + 40 else NOW.date() - dt.timedelta(days=1)
+while _e.weekday() >= 5: _e -= dt.timedelta(days=1)
+KR_EXPECT = pd.Timestamp(_e)                                                    # 휴장일은 고려하지 않음
 KR_OPEN = NOW.weekday() < 5 and 9 * 60 <= NOW.hour * 60 + NOW.minute < 15 * 60 + 40
 
 def chg(s, n, kind):
@@ -110,7 +122,7 @@ for k, t, name, grp, kind in MK:
 if 'us10' in series and 'us3m' in series:
     sp = (C['us10'] - C['us3m']).dropna()
     if len(sp) > 30:
-        series['spr'] = dict(name='10년 − 3개월 금리차', group='rate', kind='rate', ticker='^TNX−^IRX', date=str(sp.index[-1].date()),
+        series['spr'] = dict(name='장단기 금리차(10Y−3M)', group='rate', kind='rate', ticker='^TNX−^IRX', date=str(sp.index[-1].date()),
                              last=rnd(sp.iloc[-1], 4), d1=rnd((sp.iloc[-1] - sp.iloc[-2]) * 100, 5), w1=rnd((sp.iloc[-1] - sp.iloc[-6]) * 100, 5),
                              m1=rnd((sp.iloc[-1] - sp.iloc[-22]) * 100, 5), spark=[rnd(v, 4) for v in sp.iloc[-60:].values])
 
@@ -171,7 +183,13 @@ try:
         # 그날 한국 장 자료가 아직 없으면(미국 장 날짜가 평일인데 한국 마지막 날짜가 더 이르면) 숨김
         kr_lag = (not intraday) and kb is not None and kb.date() < uu.date() and uu.weekday() < 5
         est = None if x_now is None else a0 + b * x_now
-        gap = dict(show=bool(r2 >= 0.30 and est is not None and not kr_lag), r2=rnd(r2, 3), hit=rnd(hit, 3), n_train=len(tr), n_test=len(te),
+        # 범위가 가리키는 날 = 기준 한국 거래일 다음 평일. 이미 장이 열렸으면 숨김
+        tgt = None
+        if kb is not None and not intraday:
+            tgt = kb + pd.Timedelta(days=1)
+            while tgt.weekday() >= 5: tgt += pd.Timedelta(days=1)
+        past = tgt is not None and NOW.replace(tzinfo=None) >= tgt + pd.Timedelta(hours=9)
+        gap = dict(show=bool(r2 >= 0.30 and est is not None and not kr_lag and not past), target=str(tgt.date()) if tgt is not None else None, past=bool(past), r2=rnd(r2, 3), hit=rnd(hit, 3), n_train=len(tr), n_test=len(te),
                    beta=rnd(b, 4), alpha=rnd(a0, 5), sd=rnd(sd, 5), x=rnd(x_now, 5), est=rnd(est, 5),
                    lo=rnd(est - sd, 5) if est is not None else None, hi=rnd(est + sd, 5) if est is not None else None,
                    us_date=str(uu.date()), kr_base=str(kb.date()) if kb is not None else None, intraday=bool(intraday), kr_lag=bool(kr_lag))
@@ -185,7 +203,7 @@ U300 = json.load(open(os.path.join(HERE, 'universe.json'), encoding='utf-8'))['s
 tk = {s['code']: s['code'] + ('.KS' if s['market'] == 'KOSPI' else '.KQ') for s in U300}
 px = dl(list(tk.values()), period='26mo')
 P = pd.DataFrame({c: col(px, t, 'Close') for c, t in tk.items()}).sort_index()
-P = P[P.index <= pd.Timestamp(NOW.date())]
+P = P[P.index <= (KDATE if KDATE is not None else pd.Timestamp(NOW.date()))]
 kr = {}
 if len(P) > 30:
     last = P.index[-1]
@@ -239,8 +257,10 @@ except Exception as e:
 
 # ---------------------------------------------------------------- 저장
 kr['intraday'] = bool(kr.get('date') == str(NOW.date()) and KR_OPEN) if kr else False
+if kr:
+    kr['expected'] = str(KR_EXPECT.date()); kr['lag'] = bool(pd.Timestamp(kr['date']) < KR_EXPECT and not kr['intraday'])
 out = dict(v=1, generated=NOW.isoformat(timespec='minutes'), source='yfinance(무료 공개 시세, 15~20분 지연)',
-           rule_ver=RULE_VER, rule_log=RULE_LOG, us_open=bool(US_OPEN),
+           rule_ver=RULE_VER, rule_log=RULE_LOG, us_open=bool(US_OPEN), us_last=str(US_LAST.date()),
            rule=RULE, series=series, missing=missing, signal=signal, gap=gap, kr=kr, links=links)
 os.makedirs(os.path.dirname(os.path.abspath(OUT)), exist_ok=True)
 json.dump(out, open(OUT, 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'), allow_nan=False)
